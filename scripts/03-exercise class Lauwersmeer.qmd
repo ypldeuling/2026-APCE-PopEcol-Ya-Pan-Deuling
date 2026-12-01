@@ -10,6 +10,8 @@ execute:
   warning: false
   message: false
 ---
+
+
 # First read the setup file for functions as reading your google sheet database. 
 ```{r}
 # include the setup file 
@@ -134,6 +136,8 @@ ggplot(data_means, aes(x=annual_density, y=CS_avg)) +
   theme_classic(base_size = 15)
 ```
 
+
+
 # step 4 mixed models
 ```{r}
 
@@ -220,6 +224,8 @@ print(var_components)
 names(var_components)
 
 # Random effect variance
+var_individual <- as.numeric(glmmTMB::VarCorr(m6)$cond$individual_id[1, 1])
+
 var_plot <- as.numeric(glmmTMB::VarCorr(m6)$cond$plot_id[1,1])
 
 # Residual variance
