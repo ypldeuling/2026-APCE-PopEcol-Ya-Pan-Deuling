@@ -16,9 +16,10 @@ execute:
 source(here::here("scripts","01-setup.R"))
 ```
 
+
+
 # authenticate & read the Google sheets database
 This now reads the Lauwersmeer data file from great tits
-
 ```{r}
 gsheets_auth()  # you can put: email="c.both@rug.nl"
 
@@ -30,6 +31,8 @@ data<-read_gsdb("https://docs.google.com/spreadsheets/d/10ftwcnis0hG8lLTPbWfEgOx
 str(data)
 str(data$fact_biometry)
 ```
+
+
 
 # select the data needed for the exercise
 ```{r}
@@ -53,17 +56,23 @@ str(data$fact_biometry)
 str(data$dim_nestboxes)
 ```
 
+
+
 # check for outliers
 ```{r}
 #for example: 
 hist(data_F$clutchsize)
 ```
 
+
+
 # step 1: linear regression
  ```{r}
  m1<-lm(clutchsize~annual_density, data=data_F)
 summary(m1)
 ```
+
+
 
 # visualisation regression
 ```{r}
@@ -74,12 +83,17 @@ ggplot(data_F, aes(x=annual_density, y=clutchsize)) +
               se=FALSE)+
   theme_classic(base_size = 15)
 ```
+
+
+
 # check residuals
 ```{r}
 # check residuals
 plot(m1)
 hist(residuals(m1))
 ```
+
+
 
 # step 2. linear regression - density as factor
 ```{r}
@@ -90,6 +104,8 @@ data_F <- data_F |>
 m2<-lm(clutchsize~density_cat, data=data_F)
 summary(m2)
 ```
+
+
 
 # step 3. linear regression - taking annual means
 ```{r}
@@ -132,8 +148,9 @@ confint(m4)
 
 ```
 
-# calculating repeatability of clutch size based on m4
 
+
+# calculating repeatability of clutch size based on m4
 ```{r}
 # Extract variance components
 var_components <- as.data.frame(glmmTMB::VarCorr(m4)$cond)
@@ -150,6 +167,8 @@ var_residual <- sigma(m4)^2
 R_m4 <- var_individual / (var_individual + var_residual)
 R_m4
 ```
+
+
 
 # adding a fixed effect
 ```{r}
@@ -179,6 +198,9 @@ var_residual <- sigma(m5)^2
 R_m5 <- var_individual / (var_individual + var_residual)
 R_m5
 ```
+
+
+
 # adding a random effect
 ```{r}
 m6 <- glmmTMB::glmmTMB(
@@ -208,8 +230,9 @@ R_m6 <- var_individual / (var_individual + var_plot + var_residual)
 R_m6
 ```
 
-# step 5 within subject centering
 
+
+# step 5 within subject centering
 ```{r}
 
 # Center annual density per individual
@@ -234,8 +257,10 @@ m7 <- glmmTMB::glmmTMB(
 summary(m7)
 confint(m7)
 ```
-# visualisation
 
+
+
+# visualisation
 ```{r}
 library(viridis)
 
