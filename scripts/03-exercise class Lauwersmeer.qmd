@@ -254,6 +254,7 @@ data_F <- data_F |>
 
 
 # Model with annual_density_cen (within-individual effect) and avgAnDens (between-individual effect)
+# don't add year as a random effect anymore (for this specific effect is not good to do so)
 
 m7 <- glmmTMB::glmmTMB(
   clutchsize ~ annual_density_cen + avgAnDens +
@@ -299,7 +300,7 @@ graph_m7
 # visualising the within and between individual effect, by using the predictions of the model (m7)
 In this graph both the population effect is shown (which can be considered as the between individual effect), and also the within individual effect as a separate line.
 ```{r}
-
+## use this part for miniproject!!!
 library(data.table)
 library(ggeffects)
 library(ggsci)
@@ -363,6 +364,5 @@ FigureCentring <- ggplot()+
   theme(legend.position="none")
 
 print(FigureCentring)
-
 
 ```
