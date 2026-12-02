@@ -26,15 +26,15 @@ This reads the flycatcher data from Drenthe from Google sheets
 ```{r}
 gsheets_auth()  # you can put: email="c.both@rug.nl"
 
+data <- read_gsdb("https://docs.google.com/spreadsheets/d/13Ol1Q9yaT4JMfscpIljjFuEjAi8FpHuAWygV4xXX6DI", separate = TRUE)
 
-data<-read_gsdb("https://docs.google.com/spreadsheets/d/13Ol1Q9yaT4JMfscpIljjFuEjAi8FpHuAWygV4xXX6DI")
 
 # This is needed for comments
 
 
 
 str(data)
-data$fact_biometry
+
 ```
 
 
@@ -45,13 +45,161 @@ Connect data from the pedigree with that of the adult trait data, in the followi
 ## make a data frame of average arrival date per individual over all years that this individual was breeding
 ## include sex of the individual in that dataframe. Call it id_arrival
 
+## repeatability exercise
+# convert IDs to characters & rename sex
+data$fact_pfadult_id_year <- data$fact_pfadult_id_year |>
+  dplyr::mutate(individual_id = as.character(individual_id))
+
+df <- data$fact_pfadult_id_year
+
+m <- glmmTMB::glmmTMB(
+  tarsus ~ + (1|individual_id), # individual_id is fitted as a random effect to account for repeated measurements within females
+  family = gaussian(link = "identity"),
+  data = df
+)
+
+# Extract variance components
+var_components <- as.data.frame(glmmTMB::VarCorr(m)$cond)
+
+# Random effect variance
+var_individual <- as.numeric(glmmTMB::VarCorr(m)$cond$individual_id[1, 1])
+
+# Residual variance
+var_residual <- sigma(m)^2
+
+# Calculate repeatability
+R_m <- var_individual / (var_individual + var_residual)
+R_m
 
 
-## Make a dataframe in which you connect the average arrival date of
-## fathers and all their male offspring, by connecting this to the pedigree
-## use id_arrival as data file for arrival dates of individuals (both father and son)
-## that the dataframe data$fact_pf_pedigree as starting point
-## since in the pedrigree there are several individual_id's (child, father, mother), you should join with "left_join(id_arrival, join_by(child_id==individual_id))"
+## add year as random effect
+my <- glmmTMB::glmmTMB(
+  tarsus ~ + (1|individual_id) + (1|year),
+  family = gaussian(link = "identity"),
+  data = df
+)
+
+var_components <- as.data.frame(glmmTMB::VarCorr(my)$cond)
+
+# Random effect variance
+var_individual <- as.numeric(glmmTMB::VarCorr(my)$cond$individual_id[1, 1])
+
+var_year <- as.numeric(glmmTMB::VarCorr(my)$cond$year[1, 1])
+
+# Residual variance
+var_residual <- sigma(my)^2
+
+# Calculate repeatability
+R_my <- var_individual / (var_individual + var_residual + var_year)
+R_my
+
+
+## sample size
+sample_nr <- nrow(df)
+sample_nr
+
+# unique individuals
+length(unique(df$individual_id))
+
+
+## heritability exercise
+# center trait
+df <- df |>
+  dplyr::group_by(individual_id) |>
+  dplyr::mutate(
+    avgTars = mean(tarsus, na.rm = TRUE),
+    tars_cen = tarsus - avgTars
+  ) |>
+  dplyr::ungroup()
+
+
+# link pedigree
+# child 
+data$fact_pf_pedigree <- data$fact_pf_pedigree |>
+  dplyr::mutate(child_id = as.character(child_id))
+
+data$fact_pf_pedigree <- data$fact_pf_pedigree |>
+  dplyr::mutate(dad_id = as.character(dad_id))
+
+data$fact_pf_pedigree <- data$fact_pf_pedigree |>
+  dplyr::mutate(mum_id = as.character(mum_id))
+
+df2 <- data$fact_pf_pedigree
+
+avgTars <- df |>
+  dplyr::group_by(individual_id) |>
+  dplyr::summarise(avgTars = mean(tarsus, na.rm = TRUE), .groups = "drop")
+
+main <- df2 |>
+  dplyr::left_join(
+    dplyr::rename(avgTars, child_tarsus = avgTars),
+    dplyr::join_by(child_id == individual_id)
+  ) |>
+  dplyr::left_join(
+    dplyr::rename(avgTars, dad_tarsus = avgTars),
+    dplyr::join_by(dad_id == individual_id)
+  ) |>
+  dplyr::left_join(
+    dplyr::rename(avgTars, mum_tarsus = avgTars),
+    dplyr::join_by(mum_id == individual_id)
+  )
+
+
+# 3. Regression and heritability using both parents
+main_parents <- main |>
+  dplyr::filter(
+    !is.na(child_tarsus),
+    !is.na(dad_tarsus),
+    !is.na(mum_tarsus)
+  ) |>
+  dplyr::mutate(midparent_tarsus = (dad_tarsus + mum_tarsus) / 2)
+
+mod_h2 <- lm(child_tarsus ~ midparent_tarsus, data = main_parents)
+summary(mod_h2)
+
+# The offspring-on-midparent regression slope estimates narrow-sense heritability.
+slope_h2 <- unname(coef(mod_h2)["midparent_tarsus"])
+heritability <- slope_h2
+
+heritability 
+
+#Sample size
+nrow(main)
+
+
+## selection differential
+# recruits
+seldif <- data$fact_pfadult_id_year |>
+  dplyr::group_by(year) |>
+  dplyr::summarize(
+    mean_tarsus = mean(tarsus, na.rm = TRUE),
+    sd_tarsus = sd(tarsus, na.rm = TRUE),
+    sum_recruit_fit = sum(recruits * tarsus, na.rm = TRUE),
+    sum_recruit = sum(recruits, na.rm = TRUE),
+    weighted_mean = sum_recruit_fit / sum_recruit,
+    selec_diff = (weighted_mean - mean_tarsus)/ sd_tarsus,
+    .groups = "drop"
+  ) 
+
+mean(seldif$selec_diff, na.rm = TRUE)
+
+
+# survival
+seldif2 <- data$fact_pfadult_id_year |>
+  dplyr::group_by(year) |>
+  dplyr::summarize(
+    mean_tarsus = mean(tarsus, na.rm = TRUE),
+    sd_tarsus = sd(tarsus, na.rm = TRUE),
+    sum_surv_fit = sum(survival * tarsus, na.rm = TRUE),
+    sum_surv = sum(survival, na.rm = TRUE),
+    weighted_mean = sum_surv_fit / sum_surv,
+    selec_diff2 = (weighted_mean - mean_tarsus)/ sd_tarsus,
+    .groups = "drop"
+  ) 
+
+mean(seldif2$selec_diff2, na.rm = TRUE)
+
+## Make a dataframe in which you connect the average arrival date of fathers and all their male offspring, by connecting this to the pedigree, use id_arrival as data file for arrival dates of individuals (both father and son), that the dataframe data$fact_pf_pedigree as starting point. Since in the pedrigree there are several individual_id's (child, father, mother), you should join with "left_join(id_arrival, join_by(child_id==individual_id))"
 
 
  
@@ -59,9 +207,6 @@ Connect data from the pedigree with that of the adult trait data, in the followi
 # of child phenotype to parent phenotype.
 # In case we use a single parent, the have to double the slope to come
 # to a value of heritability 
-
-
-
 
 
 
