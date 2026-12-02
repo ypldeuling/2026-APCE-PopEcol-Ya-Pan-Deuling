@@ -12,6 +12,7 @@ execute:
 ---
 
 
+
 # First read the setup file for functions as reading your google sheet database. 
 ```{r}
 # include the setup file 
@@ -224,9 +225,10 @@ print(var_components)
 names(var_components)
 
 # Random effect variance
+var_plot <- as.numeric(glmmTMB::VarCorr(m6)$cond$plot_id[1,1])
+
 var_individual <- as.numeric(glmmTMB::VarCorr(m6)$cond$individual_id[1, 1])
 
-var_plot <- as.numeric(glmmTMB::VarCorr(m6)$cond$plot_id[1,1])
 
 # Residual variance
 var_residual <- sigma(m6)^2
@@ -266,7 +268,8 @@ confint(m7)
 
 
 
-# visualisation
+# visualisation can be done in several ways.
+The first one is very simple, but does not really give a good account of the model. It just shows the individual data
 ```{r}
 library(viridis)
 
@@ -289,4 +292,77 @@ graph_m7 <- ggplot(data_F, aes(x = annual_density, y = clutchsize)) +
 
 graph_m7
 
-  ```
+```
+
+
+
+# visualising the within and between individual effect, by using the predictions of the model (m7)
+In this graph both the population effect is shown (which can be considered as the between individual effect), and also the within individual effect as a separate line.
+```{r}
+
+library(data.table)
+library(ggeffects)
+library(ggsci)
+
+# Calculate per year the average density and clutch size
+data_Y <- data_F |>
+  dplyr::group_by(year) |>
+  dplyr::filter(annual_density>=0.001) |>
+  dplyr::summarize(
+    avgdens_year = mean(annual_density, na.rm = TRUE),
+    avgclutchsize_year = mean(clutchsize, na.rm = TRUE),
+    clutchsize_sd = sd(clutchsize, na.rm = TRUE),
+    n_obs = sum(!is.na(clutchsize)),
+    clutchsize_se = clutchsize_sd / sqrt(n_obs),
+    .groups = "drop"
+  ) 
+
+
+## Calculate the predicted values for the within and between individual effects
+pred_between <- as.data.table(ggpredict(m7, terms = "avgAnDens"))
+setnames(pred_between, "x", "dens_between")
+
+pred_within <- as.data.table(ggpredict(m7, terms = "annual_density_cen"))
+setnames(pred_within, "x", "denswithin")
+
+
+## Scaling the within individual effect to the same density effects as the absolute density effect, by adding the midrange density
+dens_midrange = mean(c(min(data_Y$avgdens_year), max(data_Y$avgdens_year)))
+pred_within$dens_within2<- pred_within$denswithin+dens_midrange
+
+
+
+linewidth_between = 0.9
+linewidth_within = 1.4
+
+theme_mix<- theme( axis.line = element_line(colour = "black"),panel.grid.major = element_blank(),panel.grid.minor = element_blank(),
+                     panel.background = element_rect(colour="transparent",fill=NA), panel.border=element_rect(fill = NA, colour="black"),
+                     legend.key = element_rect(fill = NA, colour = NA, size = 0.15),axis.text=element_text(size=13),
+                     legend.title=element_text(size=20),legend.text=element_text(size=20),legend.justification=c(1,0), legend.position="none",axis.title=element_text(size=14),
+                     legend.background = element_rect(fill = "transparent"))
+
+
+
+### Make the plot
+FigureCentring <- ggplot()+
+  ### The raw data
+  geom_point(data = data_Y, aes(x = avgdens_year, y = avgclutchsize_year), alpha = 0.5, colour="dodgerblue4", size=5) +
+    ### Prediction of between-individual effect
+  geom_ribbon(data = pred_between, aes(x = dens_between, ymin = conf.low, ymax = conf.high), alpha = 0.2) +
+  geom_line(data = pred_between, aes(x = dens_between, y = predicted), lwd = linewidth_between, colour="dodgerblue4", linetype=5) +
+  ### Prediction of within-individual effect
+  geom_ribbon(data = pred_within, aes(x = dens_within2, ymin = conf.low, ymax = conf.high), alpha = 0.2) +
+  geom_line(data = pred_within, aes(x = dens_within2, y = predicted), lwd = linewidth_within, colour="dodgerblue3") +
+  scale_x_continuous(limits=c(0,2.4))+ scale_y_continuous(limits=c(7,11))+
+ 
+    ### Other stuff
+  theme_mix+
+  ylab('Avg annual clutch suze')+
+  xlab('Annual population density (pair/ha)')+
+  scale_linetype_manual(values = c(2, 1), guide = NULL)+
+  theme(legend.position="none")
+
+print(FigureCentring)
+
+
+```
