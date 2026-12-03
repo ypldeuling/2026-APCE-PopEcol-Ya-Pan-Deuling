@@ -1,0 +1,146 @@
+---
+title: "-05-miniproject-great tit data"
+subtitle: ""
+author: ""
+date: "2026-12-3"
+editor_options:
+  chunk_output_type: console
+execute:
+  output: false
+  warning: false
+  message: false
+---
+
+
+
+# First read the setup file for functions as reading your google sheet database. 
+```{r}
+# include the setup file 
+source(here::here("scripts","01-setup.R"))
+```
+
+
+
+# authenticate & read the Google sheets database
+```{r}
+data <- read_gsdb("https://docs.google.com/spreadsheets/d/10ftwcnis0hG8lLTPbWfEgOxTiErLVfSSDrt0hTB8ywE/edit?gid=10648641#gid=10648641")
+
+str(data)
+str(data$dim_individuals)
+str(data$fact_biometry)
+
+```
+
+
+
+# select the data needed 
+```{r}
+# Create data_F (female data)
+data_F <- data$fact_biometry |>
+  dplyr::left_join(data$dim_individuals, by = "individual_id") |>
+  dplyr::filter(sex == 1) |># select for females only
+  dplyr::select(-c(nestbox_id, clutchsize, wing, tarsus, weight, fledglingnumber, recruit, survival)) # remove unecessary columns
+
+
+```
+
+
+
+# First mixed model (m0).
+```{r}
+m0 <- glmmTMB::glmmTMB(
+  layingdate ~ (1|individual_id), 
+  family = gaussian(link = "identity"),
+  data = data_F
+)
+summary(m0)
+confint(m0)
+
+# check residuals
+hist(residuals(m0))
+
+```
+
+
+
+# Calculate the repeatability of m0.
+```{r}
+# Extract variance components
+var_components <- as.data.frame(glmmTMB::VarCorr(m0)$cond)
+
+# Random effect variance
+var_individual <- as.numeric(glmmTMB::VarCorr(m0)$cond$individual_id[1, 1])
+
+# Residual variance
+var_residual <- sigma(m0)^2
+
+# Calculate repeatability
+R_m0 <- var_individual / (var_individual + var_residual)
+R_m0
+
+```
+
+
+
+# Adding year as a random factor to m0.
+```{r}
+m1 <- glmmTMB::glmmTMB(
+  layingdate ~ (1|individual_id) + (1|year) , 
+  family = gaussian(link = "identity"),
+  data = data_F
+)
+summary(m1)
+confint(m1)
+
+# check residuals
+hist(residuals(m1))
+
+```
+
+
+
+# Calculate the (adjusted) repeatability of m1.
+```{r}
+# Extract variance components
+var_components <- as.data.frame(glmmTMB::VarCorr(m1)$cond)
+
+# Random effect variance
+var_individual <- as.numeric(glmmTMB::VarCorr(m1)$cond$individual_id[1, 1])
+
+var_year <- as.numeric(glmmTMB::VarCorr(m1)$cond$year[1, 1])
+
+# Residual variance
+var_residual <- sigma(m1)^2
+
+# Calculate repeatability
+R_m1 <- var_individual / (var_individual + var_residual + var_year)
+R_m1
+
+```
+
+
+
+# Within subject centering
+```{r}
+# Center annual laying date per individual
+data_F <- data_F |>
+    dplyr::group_by(individual_id) |>
+    dplyr::mutate(
+    avgDate = mean(layingdate, na.rm = TRUE),
+    laydate_cen = layingdate - avgDate
+  ) |>
+  dplyr::ungroup()
+
+
+# Model with laydate_cen (within-individual effect) and avgDate (between-individual effect)
+# don't add year as a random effect anymore (for this specific effect is not good to do so)
+
+m2 <- glmmTMB::glmmTMB(
+  layingdate ~ laydate_cen + avgDate +
+    (1 | individual_id),
+  family = gaussian(link = "identity"),
+  data = data_F
+)
+
+summary(m2)
+confint(m2)
