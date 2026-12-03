@@ -41,6 +41,16 @@ data_F <- data$fact_biometry |>
   dplyr::filter(sex == 1) |># select for females only
   dplyr::select(-c(nestbox_id, clutchsize, wing, tarsus, weight, fledglingnumber, recruit, survival)) # remove unecessary columns
 
+# join the weather data
+# data: separate year, month, day columns
+temp <- data$fact_temperature
+temp$date <- as.Date(paste(temp$year, temp$month, temp$day, sep = "-"))
+
+# data_F: year + day number counted from 1 April (day 1 = 1 April, day 40 = 10 May)
+data_F$date <- as.Date(paste0(data_F$year, "-04-01")) + (data_F$layingdate - 1)
+
+main <- dplyr::left_join(data_F, select(temp, -year, -month, -day), by = "date") |>
+  dplyr::select(-MarchDay)
 
 ```
 
@@ -51,7 +61,7 @@ data_F <- data$fact_biometry |>
 m0 <- glmmTMB::glmmTMB(
   layingdate ~ (1|individual_id), 
   family = gaussian(link = "identity"),
-  data = data_F
+  data = main
 )
 summary(m0)
 confint(m0)
@@ -87,7 +97,7 @@ R_m0
 m1 <- glmmTMB::glmmTMB(
   layingdate ~ (1|individual_id) + (1|year) , 
   family = gaussian(link = "identity"),
-  data = data_F
+  data = main
 )
 summary(m1)
 confint(m1)
@@ -116,31 +126,133 @@ var_residual <- sigma(m1)^2
 R_m1 <- var_individual / (var_individual + var_residual + var_year)
 R_m1
 
+
+
+# makeing a between and within temperature
+spring_temp <- main |>
+  filter(date >= as.Date(paste0(year, "-03-12")),
+         date <= as.Date(paste0(year, "-04-30"))) |> 
+  group_by(year) |>
+  summarise(spring_temp = mean(Tmean, na.rm = TRUE))   # use your mean temp column name
+
+main <- main |>
+    left_join(spring_temp, by = "year")
+
+main$temp_between <- ave(main$spring_temp, main$individual_id) 
+main$temp_within  <- main$spring_temp - main$temp_between
+
+
+
 ```
 
 
 
-# Within subject centering
+# Adding temperature to m1.
 ```{r}
-# Center annual laying date per individual
-data_F <- data_F |>
-    dplyr::group_by(individual_id) |>
-    dplyr::mutate(
-    avgDate = mean(layingdate, na.rm = TRUE),
-    laydate_cen = layingdate - avgDate
-  ) |>
-  dplyr::ungroup()
-
-
-# Model with laydate_cen (within-individual effect) and avgDate (between-individual effect)
-# don't add year as a random effect anymore (for this specific effect is not good to do so)
-
 m2 <- glmmTMB::glmmTMB(
-  layingdate ~ laydate_cen + avgDate +
-    (1 | individual_id),
+  layingdate ~ temp_between + temp_within + (1|individual_id) + (1|year) , 
   family = gaussian(link = "identity"),
-  data = data_F
+  data = main
 )
-
 summary(m2)
 confint(m2)
+
+# check residuals
+hist(residuals(m2))
+
+
+
+# Plot the observed laying dates and the m2 fixed-effect predictions for
+# between- and within-individual spring temperature effects.
+plot_data <- main |>
+  dplyr::filter(
+    is.finite(layingdate)
+  )
+
+temperature_means <- c(
+  temp_between = mean(plot_data$temp_between, na.rm = TRUE),
+  temp_within = mean(plot_data$temp_within, na.rm = TRUE)
+)
+temperature_sds <- c(
+  temp_between = stats::sd(plot_data$temp_between, na.rm = TRUE),
+  temp_within = stats::sd(plot_data$temp_within, na.rm = TRUE)
+)
+plot_data <- plot_data |>
+  dplyr::mutate(
+    temp_between_centered = (temp_between - temperature_means[["temp_between"]]) / temperature_sds[["temp_between"]],
+    temp_within_centered = (temp_within - temperature_means[["temp_within"]]) / temperature_sds[["temp_within"]]
+  )
+
+# Compare both effects over a shared range in standard-deviation units.
+plot_range <- max(
+  abs(range(plot_data$temp_between_centered, na.rm = TRUE)),
+  abs(range(plot_data$temp_within_centered, na.rm = TRUE))
+)
+temperature_grid <- seq(-plot_range, plot_range, length.out = 100)
+
+pred_between <- data.frame(
+  temp_between = temperature_means[["temp_between"]] + temperature_grid * temperature_sds[["temp_between"]],
+  temp_within = temperature_means[["temp_within"]],
+  year = main$year[which(!is.na(main$year))[1]],
+  individual_id = main$individual_id[which(!is.na(main$individual_id))[1]]
+)
+pred_between$prediction <- predict(m2, newdata = pred_between, re.form = NA, se.fit = TRUE)
+pred_between$predicted <- pred_between$prediction$fit
+pred_between$lower <- pred_between$predicted - 1.96 * pred_between$prediction$se.fit
+pred_between$upper <- pred_between$predicted + 1.96 * pred_between$prediction$se.fit
+pred_between$temperature_centered <- temperature_grid
+pred_between$effect <- "Between-individual"
+
+pred_within <- data.frame(
+  temp_between = temperature_means[["temp_between"]],
+  temp_within = temperature_means[["temp_within"]] + temperature_grid * temperature_sds[["temp_within"]],
+  year = main$year[which(!is.na(main$year))[1]],
+  individual_id = main$individual_id[which(!is.na(main$individual_id))[1]]
+)
+pred_within$prediction <- predict(m2, newdata = pred_within, re.form = NA, se.fit = TRUE)
+pred_within$predicted <- pred_within$prediction$fit
+pred_within$lower <- pred_within$predicted - 1.96 * pred_within$prediction$se.fit
+pred_within$upper <- pred_within$predicted + 1.96 * pred_within$prediction$se.fit
+pred_within$temperature_centered <- temperature_grid
+pred_within$effect <- "Within-individual"
+
+prediction_data <- dplyr::bind_rows(
+  dplyr::transmute(pred_between, temperature = temperature_centered, predicted, lower, upper, effect),
+  dplyr::transmute(pred_within, temperature = temperature_centered, predicted, lower, upper, effect)
+)
+
+FigureCentring <- ggplot2::ggplot() +
+  geom_ribbon(
+    data = prediction_data,
+    aes(x = temperature, ymin = lower, ymax = upper, fill = effect),
+    alpha = 0.2,
+    colour = NA
+  ) +
+  geom_point(
+    data = plot_data,
+    aes(x = temp_between_centered, y = layingdate, colour = "Between-individual"),
+    alpha = 0.35
+  ) +
+  geom_point(
+    data = plot_data,
+    aes(x = temp_within_centered, y = layingdate, colour = "Within-individual"),
+    alpha = 0.35
+  ) +
+  geom_line(
+    data = prediction_data,
+    aes(x = temperature, y = predicted, colour = effect),
+    linewidth = 1
+  ) +
+  scale_colour_discrete(name = "Temperature effect") +
+  scale_fill_discrete(name = "Temperature effect") +
+  labs(
+    x = "Centered spring temperature (standard deviations from each effect's mean)",
+    y = "Laying date (days after 1 April)",
+    colour = "Temperature effect"
+  ) +
+  theme_classic()
+
+print(FigureCentring)
+
+
+```
