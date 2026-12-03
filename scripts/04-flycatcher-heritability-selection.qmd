@@ -167,37 +167,6 @@ heritability
 nrow(main)
 
 
-## selection differential
-# recruits
-seldif <- data$fact_pfadult_id_year |>
-  dplyr::group_by(year) |>
-  dplyr::summarize(
-    mean_tarsus = mean(tarsus, na.rm = TRUE),
-    sd_tarsus = sd(tarsus, na.rm = TRUE),
-    sum_recruit_fit = sum(recruits * tarsus, na.rm = TRUE),
-    sum_recruit = sum(recruits, na.rm = TRUE),
-    weighted_mean = sum_recruit_fit / sum_recruit,
-    selec_diff = (weighted_mean - mean_tarsus)/ sd_tarsus,
-    .groups = "drop"
-  ) 
-
-mean(seldif$selec_diff, na.rm = TRUE)
-
-
-# survival
-seldif2 <- data$fact_pfadult_id_year |>
-  dplyr::group_by(year) |>
-  dplyr::summarize(
-    mean_tarsus = mean(tarsus, na.rm = TRUE),
-    sd_tarsus = sd(tarsus, na.rm = TRUE),
-    sum_surv_fit = sum(survival * tarsus, na.rm = TRUE),
-    sum_surv = sum(survival, na.rm = TRUE),
-    weighted_mean = sum_surv_fit / sum_surv,
-    selec_diff2 = (weighted_mean - mean_tarsus)/ sd_tarsus,
-    .groups = "drop"
-  ) 
-
-mean(seldif2$selec_diff2, na.rm = TRUE)
 
 ## Make a dataframe in which you connect the average arrival date of fathers and all their male offspring, by connecting this to the pedigree, use id_arrival as data file for arrival dates of individuals (both father and son), that the dataframe data$fact_pf_pedigree as starting point. Since in the pedrigree there are several individual_id's (child, father, mother), you should join with "left_join(id_arrival, join_by(child_id==individual_id))"
 
@@ -243,8 +212,37 @@ To arrive at the selection differential for the whole period, you average all th
 
 ## Calculate the overall selection differential over all years by averaging the annual means
 
-mean(seldif$seldifferential, na.rm=TRUE)
+## selection differential
+# recruits
+seldif <- data$fact_pfadult_id_year |>
+  dplyr::group_by(year) |>
+  dplyr::summarize(
+    mean_tarsus = mean(tarsus, na.rm = TRUE),
+    sd_tarsus = sd(tarsus, na.rm = TRUE),
+    sum_recruit_fit = sum(recruits * tarsus, na.rm = TRUE),
+    sum_recruit = sum(recruits, na.rm = TRUE),
+    weighted_mean = sum_recruit_fit / sum_recruit,
+    selec_diff = (weighted_mean - mean_tarsus)/ sd_tarsus,
+    .groups = "drop"
+  ) 
 
+mean(seldif$selec_diff, na.rm = TRUE)
+
+
+# survival
+seldif2 <- data$fact_pfadult_id_year |>
+  dplyr::group_by(year) |>
+  dplyr::summarize(
+    mean_tarsus = mean(tarsus, na.rm = TRUE),
+    sd_tarsus = sd(tarsus, na.rm = TRUE),
+    sum_surv_fit = sum(survival * tarsus, na.rm = TRUE),
+    sum_surv = sum(survival, na.rm = TRUE),
+    weighted_mean = sum_surv_fit / sum_surv,
+    selec_diff2 = (weighted_mean - mean_tarsus)/ sd_tarsus,
+    .groups = "drop"
+  ) 
+
+mean(seldif2$selec_diff2, na.rm = TRUE)
 
 
 ```
