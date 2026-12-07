@@ -371,16 +371,40 @@ ggsave(filename = here::here("figures/ERS2026-MP06-plot.png"),
 
 
 
+```{r}
+# confidence intervals
+confint(m0)
+confint(m1)
+confint(m2)
+confint(m3)
+confint(m4)
+confint(m5)
+
+```
+
 
 ```{r}
-# figure m4, each female own slope
+# figure m5, each female own slope
 main$pred_m5 <- predict(m5)   # includes each female's own intercept and slope
 
-ggplot2::ggplot(dplyr::filter(main, n_records >= 3),
-       aes(spring_temp, pred_m5, group = individual_id)) +
-  geom_line(alpha = 0.4) +
-  labs(x = "Spring temperature (°C, 12 March - 30 April)",
+plot2 <- ggplot2::ggplot(dplyr::filter(main, n_records >= 3),
+       aes(spring_temp, pred_m5, group = individual_id,
+           colour = individual_id)) +
+  geom_line(alpha = 0.7) +
+  labs(title = "Differences in Layingdate With Individual Slopes",
+       x = "Spring temperature (°C, 12 March - 30 April)",
        y = "Predicted laying date (days after 1 April)") +
-  theme_classic(base_size = 14)
+  theme_classic()+
+  theme(
+  plot.title = element_text(size = 16),
+  axis.title = element_text(size = 13),
+  axis.text  = element_text(size = 11),
+  legend.position = "none"
+  )
+plot2
+
+ggsave(filename = here::here("figures/ERS2026-MP06-plot.png"),
+       plot = plot2, width = 1980, height = 1200, units = "px")
+
 ```
 
