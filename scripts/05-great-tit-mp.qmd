@@ -160,6 +160,16 @@ confint(m2)
 # check residuals
 hist(residuals(m2))
 
+m3 <- glmmTMB::glmmTMB(
+  layingdate ~ temp_between + temp_within + (1 + temp_within|individual_id) + (1|year) , 
+  family = gaussian(link = "identity"),
+  data = main
+)
+summary(m3)
+confint(m3)
+
+# check residuals
+hist(residuals(m3))
 
 
 # Plot the observed laying dates and the m2 fixed-effect predictions for
@@ -253,6 +263,60 @@ FigureCentring <- ggplot2::ggplot() +
   theme_classic()
 
 print(FigureCentring)
+
+
+
+yearly <- main |>
+  dplyr::group_by(year) |>
+  summarise(laying = mean(layingdate, na.rm = TRUE),
+            spring_temp = first(spring_temp))
+
+ggplot2::ggplot(yearly, aes(spring_temp, laying)) +
+  geom_point() +
+  geom_smooth(method = "lm")
+
+
+library(dplyr)
+
+get_window <- function(start, end) {
+  temp %>%
+    filter(format(date, "%m-%d") >= start, format(date, "%m-%d") <= end) %>%
+    group_by(year) %>%
+    summarise(t = mean(Tmean, na.rm = TRUE))   # use your daily mean temperature column
+}
+
+windows <- list(early = c("03-01", "04-15"),
+                mid   = c("03-15", "04-15"),
+                late  = c("04-01", "04-30"))
+
+yearly <- main %>% group_by(year) %>% summarise(laying = mean(layingdate, na.rm = TRUE))
+
+sapply(windows, function(w) {
+  tmp <- left_join(yearly, get_window(w[1], w[2]), by = "year")
+  cor(tmp$t, tmp$laying, use = "complete.obs")
+})
+
+
+spring_temp <- get_window("03-01", "04-15") |>
+  rename(spring_temp = t)
+
+main <- main |>
+  select(-any_of("spring_temp")) |>      # drop the old, poorly chosen version
+  left_join(spring_temp, by = "year")
+
+main$temp_between <- ave(main$spring_temp, main$individual_id)
+main$temp_within  <- main$spring_temp - main$temp_between
+
+
+yearly2 <- yearly |>
+  select(year, laying) |>
+  left_join(spring_temp, by = "year")
+
+m_all  <- lm(laying ~ spring_temp, data = yearly2)
+m_trim <- lm(laying ~ spring_temp, data = filter(yearly2, spring_temp > 3))
+
+summary(m_all)$coefficients
+summary(m_trim)$coefficients
 
 
 ```

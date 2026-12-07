@@ -1,0 +1,374 @@
+---
+title: "-05-miniproject-great tit data"
+subtitle: ""
+author: ""
+date: "2026-12-3"
+editor_options:
+  chunk_output_type: console
+execute:
+  output: false
+  warning: false
+  message: false
+---
+
+
+
+# First read the setup file for functions as reading your google sheet database. 
+```{r}
+# include the setup file 
+source(here::here("scripts","01-setup.R"))
+```
+
+
+
+# authenticate & read the Google sheets database
+```{r}
+data <- read_gsdb("https://docs.google.com/spreadsheets/d/10ftwcnis0hG8lLTPbWfEgOxTiErLVfSSDrt0hTB8ywE/edit?gid=10648641#gid=10648641")
+
+str(data)
+str(data$dim_individuals)
+str(data$fact_biometry)
+
+```
+
+
+
+
+```{r}
+# Data - females only, one row per female per year
+data_F <- data$fact_biometry |>
+  dplyr::left_join(data$dim_individuals, by = "individual_id") |>
+  dplyr::filter(sex == 1) |>
+  dplyr::select(-c(nestbox_id, clutchsize, wing, tarsus, weight,
+                   fledglingnumber, recruit, survival))
+                   
+```
+
+
+
+
+```{r}
+# spring temperature per year
+temp <- data$fact_temperature
+temp$date <- as.Date(paste(temp$year, temp$month, temp$day, sep = "-"))
+
+get_window <- function(start, end) {
+  temp |>
+    dplyr::filter(format(date, "%m-%d") >= start, format(date, "%m-%d") <= end) |>
+    dplyr::group_by(year) |>
+    dplyr::summarise(t = mean(Tmean, na.rm = TRUE), .groups = "drop")
+}
+
+# chosen window: 12 March - 30 April (from prof)
+spring_temp <- get_window("03-12", "04-30") |>
+  dplyr::rename(spring_temp = t)
+
+# one dataset for ALL models (same rows everywhere, so models can be compared)
+main <- data_F |>
+  dplyr::left_join(spring_temp, by = "year") |>
+  dplyr::filter(!is.na(layingdate), !is.na(spring_temp))
+
+```
+
+
+
+```{r}
+# checks
+hist(main$layingdate)                # outliers? (very late dates may be replacement clutches)
+summary(main$layingdate)
+
+# how many females have 1, 2, 3, ... records? (decides how much the within-individual part can do)
+table(table(main$individual_id))
+
+# look at the data more closely
+# Total number of females
+length(unique(main$individual_id))
+
+# Percentage of females with repeated observations
+mean(table(main$individual_id) > 1) * 100
+
+# Percentage with at least three observations
+mean(table(main$individual_id) >= 3) * 100
+
+nrow(main)
+sum(table(main$individual_id)[table(main$individual_id) > 1])
+
+```
+
+
+
+
+```{r}
+# step 1 - yearly mean
+yearly <- main |>
+  dplyr::group_by(year) |>
+  dplyr::summarise(laying = mean(layingdate),
+                   spring_temp = dplyr::first(spring_temp),
+                   .groups = "drop")
+
+m_year <- lm(laying ~ spring_temp, data = yearly)
+summary(m_year)
+confint(m_year)
+
+ggplot(yearly, aes(spring_temp, laying)) +
+  geom_point() +
+  geom_smooth(method = "lm") +
+  labs(x = "Spring temperature (°C, 12 March - 30 April)",
+       y = "Mean laying date (days after 1 April)") +
+  theme_classic(base_size = 15)
+
+# so laying date decreases with increased temperature (-3.1926) and it is significant (p = 2.397e-06), so for every degree warmer, the average layingdate is about 3 days earlier
+
+```
+
+
+
+
+```{r}
+# step 2 - simple model without random effect
+m_lm <- lm(layingdate ~ spring_temp, data = main)
+summary(m_lm)
+
+# still significant (p = 2.2e-16) decrease of layingdate with higher temperature even with all individual data instead of yearmean. Per degree warmer, layingdate decreases about 3 days still (-2.87533).
+
+```
+
+
+
+
+```{r}
+# step 3 - indivials as random effect
+m0 <- glmmTMB::glmmTMB(layingdate ~ (1 | individual_id),
+              family = gaussian(link = "identity"), data = main)
+summary(m0)
+confint(m0)
+hist(residuals(m0))
+
+# check residuals
+qqnorm(residuals(m0))
+qqline(residuals(m0))
+
+# repeatability
+var_ind <- as.numeric(glmmTMB::VarCorr(m0)$cond$individual_id[1, 1])
+R_m0 <- var_ind / (var_ind + sigma(m0)^2)
+R_m0
+
+# so about 23.5% of the estimated total phenotypic variance can be explained by the differences between individuals
+
+```
+
+
+
+
+```{r}
+# step 4 - adjusted repeatability
+m1 <- glmmTMB::glmmTMB(layingdate ~ (1 | individual_id) + (1 | year),
+              family = gaussian(link = "identity"), data = main)
+summary(m1)
+confint(m1)
+
+var_ind  <- as.numeric(glmmTMB::VarCorr(m1)$cond$individual_id[1, 1])
+var_year <- as.numeric(glmmTMB::VarCorr(m1)$cond$year[1, 1])
+R_m1 <- var_ind / (var_ind + var_year + sigma(m1)^2)
+R_m1
+
+# the repeatability barely changed, about 23.7% of the estimated total phenotypic variance can be explained by the differences between individuals
+
+```
+
+
+
+
+```{r}
+# step 5 - add temperature (w/o year? because it is confounded?)
+m2 <- glmmTMB::glmmTMB(layingdate ~ spring_temp + (1 | individual_id),
+              family = gaussian(link = "identity"), data = main)
+summary(m2)
+confint(m2)
+hist(residuals(m2))
+
+# now, for every 1°C increase in spring temperature, laying date is estimated to be 2.85 days earlier, on average, still very significant (p = 2e-16)
+
+```
+
+
+
+
+```{r}
+# step 6 - between vs within
+# temp_between = average spring temperature of the years a female bred in
+# temp_within  = how much warmer/colder than her own average a given year was
+# Females with one record have temp_within = 0, so only females with 2+ records inform the within slope.
+
+main <- main |>
+  dplyr::group_by(individual_id) |>
+  dplyr::mutate(temp_between = mean(spring_temp),
+                temp_within  = spring_temp - temp_between,
+                n_records    = dplyr::n()) |>
+  dplyr::ungroup()
+
+m3 <- glmmTMB::glmmTMB(layingdate ~ temp_between + temp_within + (1 | individual_id),
+              family = gaussian(link = "identity"), data = main)
+summary(m3)
+confint(m3)
+
+# Do the between and within slopes differ?
+# In this version the coefficient of temp_between is (between slope - within slope)
+m3_diff <- glmmTMB::glmmTMB(layingdate ~ spring_temp + temp_between + (1 | individual_id),
+                   family = gaussian(link = "identity"), data = main)
+summary(m3_diff)
+confint(m3_diff)
+
+# both between- and within-female temperature variation are negatively associated with laying date, no statistically significant evidence that the two slopes differ
+
+# check how much it infleunces that each bird has its mean based on its own years
+main |>
+  dplyr::group_by(individual_id) |>
+  dplyr::summarise(
+    n_temperatures = dplyr::n_distinct(spring_temp),
+    .groups = "drop"
+  ) |>
+  dplyr::summarise(
+    females_with_temperature_variation = sum(n_temperatures > 1)
+  )
+
+main |>
+  dplyr::filter(n_records > 1) |>
+  dplyr::group_by(year) |>
+  dplyr::summarise(
+    n_females = dplyr::n_distinct(individual_id),
+    .groups = "drop"
+  )
+
+main |>
+  dplyr::group_by(individual_id) |>
+  dplyr::mutate(
+    has_temp_variation = dplyr::n_distinct(spring_temp) > 1
+  ) |>
+  dplyr::ungroup() |>
+  dplyr::filter(has_temp_variation) |>
+  dplyr::group_by(year) |>
+  dplyr::summarise(
+    n_females_with_variation = dplyr::n_distinct(individual_id),
+    .groups = "drop"
+  )
+
+```
+
+
+
+
+```{r}
+# step 7 - individual plasticity, random slope for each individual
+m4 <- glmmTMB::glmmTMB(layingdate ~ temp_between + temp_within +
+                (1 + temp_within | individual_id),
+              family = gaussian(link = "identity"), data = main)
+summary(m4)
+confint(m4)
+m4$sdr$pdHess        # TRUE = the model converged properly
+
+glmmTMB::VarCorr(m4)          # SD of the random slope + intercept-slope correlation
+
+# is the random slope supported?
+# (the variance is tested on the boundary, so this p-value is conservative)
+anova(m3, m4)
+```
+
+
+
+
+```{r}
+# sensitivity, should we add year as random effect back in?
+m3_year <- glmmTMB::glmmTMB(layingdate ~ temp_between + temp_within +
+                     (1 | individual_id) + (1 | year),
+                   family = gaussian(link = "identity"), data = main)
+m4_year <- glmmTMB::glmmTMB(layingdate ~ temp_between + temp_within +
+                     (1 + temp_within | individual_id) + (1 | year),
+                   family = gaussian(link = "identity"), data = main)
+summary(m3_year)
+summary(m4_year)
+anova(m3_year, m4_year)
+
+# Check convergence
+m4_year$sdr$pdHess
+
+# Inspect random-effect estimates
+glmmTMB::VarCorr(m4_year)
+
+# Confidence intervals, including random-effect SDs
+confint(m4_year)
+
+# thus m5 (final model) is m4_year
+m5 <- glmmTMB::glmmTMB(layingdate ~ temp_between + temp_within +
+                     (1 + temp_within | individual_id) + (1 | year),
+                   family = gaussian(link = "identity"), data = main)
+
+# check residuals
+qqnorm(residuals(m5))
+qqline(residuals(m5))
+
+```
+
+
+
+
+```{r}
+# figure of m5 
+data_Y <- main |>
+  dplyr::group_by(year) |>
+  dplyr::summarise(
+    spring_temp = dplyr::first(spring_temp),
+    .groups = "drop"
+  )
+
+pred_between <- as.data.frame(ggeffects::ggpredict(m5, terms = "temp_between"))
+pred_within <- as.data.frame(ggeffects::ggpredict(m5, terms = "temp_within"))
+
+temp_mid <- mean(data_Y$spring_temp, na.rm = TRUE)
+pred_within$x_shifted <- pred_within$x + temp_mid
+
+ggplot2::ggplot() +
+  geom_point(data = main, aes(spring_temp, layingdate),
+    alpha = 0.15, colour = "grey35", size = 1) +
+  geom_ribbon(data = pred_between, aes(x, ymin = conf.low, ymax = conf.high,
+    fill = "Between-individual effect"), alpha = 0.2) +
+  geom_line(data = pred_between, aes(x, predicted, colour = "Between-individual effect"),
+    linetype = 5, linewidth = 0.9) +
+  geom_ribbon(data = pred_within, aes(x_shifted, ymin = conf.low, ymax = conf.high,
+    fill = "Within-individual effect"), alpha = 0.2) +
+  geom_line(data = pred_within, aes(x_shifted, predicted, colour = "Within-individual effect"),
+    linewidth = 1.4) +
+  scale_colour_manual(name = "Effect", values = c(
+    "Between-individual effect" = "dodgerblue4",
+    "Within-individual effect" = "darkorange"
+  )) +
+  scale_fill_manual(name = "Effect", values = c(
+    "Between-individual effect" = "dodgerblue4",
+    "Within-individual effect" = "darkorange"
+  )) +
+  guides(fill = "none") +
+  labs(
+    title = "Within vs Between Individual Differences in Layingdate",
+    x = "Spring temperature (°C, 12 March–30 April)",
+    y = "Laying date (days after 1 April)"
+  ) +
+  theme_classic(base_size = 14)
+
+
+```
+
+
+
+
+```{r}
+# figure m4, each female own slope
+main$pred_m5 <- predict(m5)   # includes each female's own intercept and slope
+
+ggplot2::ggplot(dplyr::filter(main, n_records >= 3),
+       aes(spring_temp, pred_m5, group = individual_id)) +
+  geom_line(alpha = 0.4) +
+  labs(x = "Spring temperature (°C, 12 March - 30 April)",
+       y = "Predicted laying date (days after 1 April)") +
+  theme_classic(base_size = 14)
+```
+
