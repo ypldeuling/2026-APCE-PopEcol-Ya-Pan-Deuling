@@ -348,7 +348,7 @@ plot <- ggplot2::ggplot() +
   )) +
   guides(fill = "none") +
   labs(
-    title = "Within vs Between Individual Differences in Layingdate",
+    title = "Within vs Between Individual Differences in Laying Date",
     x = "Spring temperature (°C, 12 March–30 April)",
     y = "Laying date (days after 1 April)"
   ) +
@@ -391,7 +391,7 @@ plot2 <- ggplot2::ggplot(dplyr::filter(main, n_records >= 3),
        aes(spring_temp, pred_m5, group = individual_id,
            colour = individual_id)) +
   geom_line(alpha = 0.7) +
-  labs(title = "Differences in Layingdate With Individual Slopes",
+  labs(title = "Differences in Laying Date With Individual Slopes",
        x = "Spring temperature (°C, 12 March - 30 April)",
        y = "Predicted laying date (days after 1 April)") +
   theme_classic()+
