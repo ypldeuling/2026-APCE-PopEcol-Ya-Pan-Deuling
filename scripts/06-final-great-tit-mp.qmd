@@ -298,6 +298,9 @@ glmmTMB::VarCorr(m4_year)
 # Confidence intervals, including random-effect SDs
 confint(m4_year)
 
+anova(m4, m4_year)
+# yes, with year, the model has a better fit (p < 0.001)
+
 # thus m5 (final model) is m4_year
 m5 <- glmmTMB::glmmTMB(layingdate ~ temp_between + temp_within +
                      (1 + temp_within | individual_id) + (1 | year),
@@ -306,6 +309,46 @@ m5 <- glmmTMB::glmmTMB(layingdate ~ temp_between + temp_within +
 # check residuals
 qqnorm(residuals(m5))
 qqline(residuals(m5))
+
+# repeatability
+vc <- glmmTMB::VarCorr(m5)$cond$individual_id   # 2 x 2 covariance matrix
+var_int   <- vc[1, 1]
+var_slope <- vc[2, 2]
+cov_is    <- vc[1, 2]
+var_year  <- as.numeric(glmmTMB::VarCorr(m5)$cond$year[1, 1])
+var_res   <- sigma(m5)^2
+
+# repeatability at a given value x of temp_within
+rep_at <- function(x) {
+  var_ind_x <- var_int + 2 * x * cov_is + x^2 * var_slope
+  var_ind_x / (var_ind_x + var_year + var_res)
+}
+
+rep_at(0)   # identical to R_m5: repeatability at her own average temperature
+
+# repeatability across the observed range (females with 2+ records)
+tw <- main$temp_within[main$n_records >= 2]
+x  <- seq(quantile(tw, 0.05), quantile(tw, 0.95), length.out = 100)
+
+plot(x, rep_at(x), type = "l",
+     xlab = "Spring temperature relative to her own average (°C)",
+     ylab = "Adjusted repeatability")
+
+m5$sdr$pdHess     # must be TRUE
+attr(vc, "correlation")    # intercept-slope correlation near -1 or 1 means the fit is unstable
+
+
+# are the within vs between slope significantly different?
+m5_diff <- glmmTMB::glmmTMB(
+  layingdate ~ spring_temp + temp_between +
+    (1 + temp_within | individual_id) + (1 | year),
+  family = gaussian(),
+  data = main
+)
+
+summary(m5_diff)        # the temp_between coefficient is (between - within)
+confint(m5_diff)
+# yes! within and between difference is significant (p = 0.0127), so even though the slopes look the same, they are statistically different
 
 ```
 
@@ -379,7 +422,7 @@ confint(m2)
 confint(m3)
 confint(m4)
 confint(m5)
-
+summary(m5)
 ```
 
 
@@ -403,7 +446,7 @@ plot2 <- ggplot2::ggplot(dplyr::filter(main, n_records >= 3),
   )
 plot2
 
-ggsave(filename = here::here("figures/ERS2026-MP06-plot.png"),
+ggsave(filename = here::here("figures/ERS2026-MP06-plot2.png"),
        plot = plot2, width = 1980, height = 1200, units = "px")
 
 ```
